@@ -151,7 +151,7 @@ def test_visionatrix_double_slash_api_calls_reach_its_api_route(monkeypatch):
 def test_dot_segments_are_refused_in_every_form(monkeypatch, path):
     found = decide(monkeypatch, ADMIN_AREA, "GET", path, 2)
     assert found["bad_request"] == 1
-    assert strikes() == 1
+    assert strikes() == 0
 
 
 @pytest.mark.parametrize("path", ["/\xc3\xa9/admin", "/\xc3%A9/admin", "/\xe9/admin"])
@@ -160,7 +160,7 @@ def test_raw_non_ascii_bytes_are_refused(monkeypatch, path):
     record = exapp({"url": "^/é/admin", "verb": "GET", "access_level": 2}, {"url": ".*", "access_level": 0})
     found = decide(monkeypatch, record, "GET", path, None)
     assert found["bad_request"] == 1
-    assert strikes() == 1
+    assert strikes() == 0
 
 
 @pytest.mark.parametrize(
@@ -179,7 +179,7 @@ def test_raw_non_ascii_bytes_are_refused(monkeypatch, path):
 def test_the_internal_endpoints_are_refused_in_every_spelling(monkeypatch, method, path):
     found = decide(monkeypatch, ADMIN_AREA, method, path, 2)
     assert found["bad_request"] == 1
-    assert strikes() == 1
+    assert strikes() == 0
 
 
 def test_a_route_matching_only_in_another_letter_case_does_not_lower_the_access_level(monkeypatch):

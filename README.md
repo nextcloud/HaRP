@@ -144,7 +144,7 @@ Register HaRP as a deploy daemon in the AppAPI admin settings with the `HaRP Pro
 
 - **`HP_EXAPPS_ADDRESS`** / **`HP_EXAPPS_HTTPS_ADDRESS`**: address and port of the HTTP and HTTPS frontends for ExApps, which Nextcloud and your reverse proxy must reach. Default `0.0.0.0:8780` and `0.0.0.0:8781`. `0.0.0.0` listens on IPv4 only; on an IPv6-only cluster use `[::]:8780` and `[::]:8781`. The HTTPS frontend is enabled only when `/certs/cert.pem` (certificate and private key in one PEM file) exists.
 
-- **`HP_TRUSTED_PROXY_IPS`**: comma-separated IP addresses or CIDR ranges of the reverse proxies in front of HaRP, whose `X-Forwarded-For` and `X-Real-IP` headers HaRP uses to find the client's address. Default empty. Example: `"172.18.0.0/16,127.0.0.1"`. Quotes around the value or an entry are ignored, a range with host bits set (`192.168.100.20/24`) means its network, as in Nextcloud's `trusted_proxies`, and an entry that cannot be parsed is logged and ignored.
+- **`HP_TRUSTED_PROXY_IPS`**: comma-separated IP addresses or CIDR ranges of the reverse proxies in front of HaRP, whose `X-Forwarded-For` and `X-Real-IP` headers HaRP uses to find the client's address. As with Nextcloud's `trusted_proxies`, the client is the last address in `X-Forwarded-For` that is not listed, so list every proxy in front of HaRP, including the networks of a CDN. While it is empty, all clients of a proxy have the same address for HaRP, and the failures of one count for all of them and for AppAPI (see `HP_BLACKLIST_COUNT`). Default empty. Example: `"172.18.0.0/16,127.0.0.1"`. Quotes around the value or an entry are ignored, a range with host bits set (`192.168.100.20/24`) means its network, as in Nextcloud's `trusted_proxies`, and an entry that cannot be parsed is logged and ignored.
 
 - **`HP_FRP_ADDRESS`**: address and port of the FRP frontend, which remote Docker Engines and ExApps must reach. Default `0.0.0.0:8782`.
 
@@ -177,7 +177,7 @@ Register HaRP as a deploy daemon in the AppAPI admin settings with the `HaRP Pro
 
 - **`HP_SESSION_LIFETIME`**: seconds (`0` to `10`, fractions allowed) for which HaRP keeps a Nextcloud session; `0` disables the cache. Default `3`.
 
-- **`HP_BLACKLIST_COUNT`** / **`HP_BLACKLIST_WINDOW`**: HaRP drops every request from an address with this many failures within this many seconds. Failures are requests HaRP refuses (such as a wrong key, no route or no access) and responses with a status the route lists in `bruteforce_protection`. Default `10` and `300`.
+- **`HP_BLACKLIST_COUNT`** / **`HP_BLACKLIST_WINDOW`**: after this many failures within this many seconds, HaRP drops further requests of the same kind from that address: requests with the shared key after wrong keys, requests with a password after wrong passwords, FRP logins after wrong tokens, and requests to routes with `bruteforce_protection` after responses with a status such a route lists. Other requests from the address still work. Default `10` and `300`.
 
 - **Timeouts:**
   - `HP_TIMEOUT_CONNECT`: for establishing a connection. Default `30s`.
@@ -448,8 +448,6 @@ Through the public URL, the same request without the key should get `401`, which
 ```bash
 curl -sS -o /dev/null -w '%{http_code}\n' https://cloud.example.com/exapps/app_api/_ping
 ```
-
-Run it only once. Every `401` counts as a failed attempt of the address HaRP sees: yours if `HP_TRUSTED_PROXY_IPS` lists the proxy, otherwise the proxy's, often Nextcloud's on a single host. After 10 within 5 minutes HaRP drops every request from that address.
 
 To see the headers your reverse proxy sends, stop HaRP (`docker stop appapi-harp`), listen on its port with `nc -l -k -p 8780`, and send `curl -v https://cloud.example.com/exapps/hello`. With nginx, `nc` shows something like:
 

@@ -121,6 +121,7 @@ EXCLUDE_HEADERS_USER_INFO = {
     "trailer",
     "transfer-encoding",
     "upgrade",
+    "xauthorization",  # Nextcloud reads it as `Authorization`
 }
 # aiohttp refuses to send a header that contains one of these
 UNSENDABLE_HEADER_CHARS = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
@@ -552,7 +553,7 @@ if SESSION_REQUEST_WINDOW > 10:
     raise ValueError("`HP_SESSION_LIFETIME` cannot be greater than 10")
 
 BLACKLIST_CACHE_LOCK = asyncio.Lock()
-BLACKLIST_CACHE: dict[str, list[float]] = {}  # ip_str -> list of timestamps of failures
+BLACKLIST_CACHE: dict[str, list[float]] = {}  # ip_str, with what was guessed -> list of timestamps of failures
 # 5 minutes in seconds
 BLACKLIST_REQUEST_WINDOW = int(os.getenv("HP_BLACKLIST_WINDOW", "300"))
 # 10 invalid attempts during BLACKLIST_REQUEST_WINDOW
@@ -576,14 +577,21 @@ def get_true_client_ip(
         return direct_ip
 
     # The request is from a trusted proxy, so we can check the headers.
-    # X-Forwarded-For can be a list: client, proxy1, proxy2. We want the first one.
-    x_forwarded_for = headers.get("x-forwarded-for")
-    if x_forwarded_for:
-        true_ip_str = x_forwarded_for.split(",")[0].strip()
+    # X-Forwarded-For can be a list: client, proxy1, proxy2. Each proxy appends the address it saw and a client can send
+    # the start of the list itself, so we want the last one that is not a trusted proxy, as Nextcloud does.
+    true_ip = None
+    for item in reversed(headers.get("x-forwarded-for", "").split(",")):
+        if not item.strip():
+            continue
         try:
-            return ipaddress.ip_address(true_ip_str)
+            true_ip = ipaddress.ip_address(item.strip())
         except ValueError:
-            LOGGER.warning("Could not parse IP from X-Forwarded-For header: %s", true_ip_str)
+            LOGGER.warning("Could not parse IP from X-Forwarded-For header: %s", item.strip())
+            break
+        if not any(true_ip in network for network in TRUSTED_PROXIES):
+            break
+    if true_ip:
+        return true_ip
 
     x_real_ip = headers.get("x-real-ip")
     if x_real_ip:
@@ -633,20 +641,6 @@ def with_exapp_frp_token(environment: list[str]) -> list[str]:
     return result
 
 
-async def record_failure_unless_trusted(
-    ip_address: str | IPv4Address | IPv6Address, request_headers: dict[str, str]
-) -> None:
-    """Record a blacklist failure unless the request is authenticated with a valid harp-shared-key.
-
-    Requests from Nextcloud/AppAPI carry `harp-shared-key` matching `SHARED_KEY`; a misconfiguration
-    on that trusted path (e.g. reverse-proxy stripping `/exapps/`) would otherwise cause the caller
-    to self-DoS once the blacklist window fills up.
-    """
-    if is_shared_key(request_headers.get("harp-shared-key")):
-        return
-    await record_ip_failure(ip_address)
-
-
 async def is_ip_banned(ip_address: str | IPv4Address | IPv6Address) -> bool:
     """Return True if IP has exceeded the maximum allowed failures in the request window."""
     ip_str = str(ip_address)
@@ -657,6 +651,7 @@ async def is_ip_banned(ip_address: str | IPv4Address | IPv6Address) -> bool:
         attempts = [ts for ts in attempts if now - ts < BLACKLIST_REQUEST_WINDOW]
         BLACKLIST_CACHE[ip_str] = attempts
         if len(attempts) >= BLACKLIST_MAX_FAILS_COUNT:
+            LOGGER.warning("IP %s is banned due to excessive failed attempts.", ip_str)
             return True
     return False
 
@@ -674,6 +669,9 @@ def session_log_id(pass_cookie: str) -> str:
 async def record_session(pass_cookie: str, nc_user: NcUser) -> None:
     now = time.time()
     async with SESSION_CACHE_LOCK:
+        # The oldest entries come first; a cookie that never comes again is removed only here.
+        while SESSION_CACHE and now - next(iter(SESSION_CACHE.values()))[1] > SESSION_REQUEST_WINDOW:
+            del SESSION_CACHE[next(iter(SESSION_CACHE))]
         SESSION_CACHE[pass_cookie] = (nc_user, now)
     LOGGER.info("Recorded session %s for user %s", session_log_id(pass_cookie), nc_user.user_id)
 
@@ -805,21 +803,20 @@ async def _exapps_msg(
     reply = reply.set_txn_var("true_client_ip", client_ip_str)
     log_headers("Incoming request to ExApp: path=%s, ip=%s, headers=%s", request_headers, path, client_ip_str)
 
-    # Check if the IP is banned based on failed attempts in BLACKLIST_CACHE.
-    if await is_ip_banned(client_ip_str):
-        LOGGER.warning("IP %s is banned due to excessive failed attempts.", client_ip_str)
+    # Many clients can share an address, so a ban stops only further guesses of the same kind, not the other requests.
+    if "harp-shared-key" in request_headers and await is_ip_banned(f"{client_ip_str} (shared key)"):
         return reply.set_txn_var("bad_request", 1)
 
     # Raw non-ASCII bytes, which HAProxy refuses only over HTTP/1, would not match the routes as the ExApp may read them
     if not path.isascii() or DOT_SEGMENT_PATTERN.search(path):
-        LOGGER.warning("Rejecting path with a dot segment or a non-ASCII byte: %s (client_ip=%s)", path, client_ip_str)
-        await record_failure_unless_trusted(client_ip_str, request_headers)
+        LOGGER.warning(
+            "Rejecting path with a dot segment or a non-ASCII byte: %.200s (client_ip=%s)", path, client_ip_str
+        )
         return reply.set_txn_var("bad_request", 1)
 
     match = APPID_PATTERN.search(path)
     if not match:
-        LOGGER.error("Invalid request path, cannot find AppID: %s", path)
-        await record_failure_unless_trusted(client_ip_str, request_headers)
+        LOGGER.error("Invalid request path, cannot find AppID: %.200s", path)
         return reply.set_txn_var("not_found", 1)
     exapp_id = match.group(1)
     exapp_id_lower = exapp_id.lower()
@@ -846,7 +843,7 @@ async def _exapps_msg(
     ):
         # This is a direct request from AppAPI to ExApp using AppAPI PHP functions "requestToExAppXXX"
         if not is_shared_key(request_headers["harp-shared-key"]):
-            await record_ip_failure(client_ip_str)
+            await record_ip_failure(f"{client_ip_str} (shared key)")
             return reply.set_txn_var("bad_request", 1)
         authorization_app_api = request_headers["authorization-app-api"]
         # Use unified fetch path (cache + singleflight + K8s resolution)
@@ -873,8 +870,7 @@ async def _exapps_msg(
         try:
             exapp_record = await _get_or_fetch_exapp(exapp_id_lower)
             if not exapp_record:
-                LOGGER.error("No such ExApp enabled: %s", exapp_id)
-                await record_failure_unless_trusted(client_ip_str, request_headers)
+                LOGGER.error("No such ExApp enabled: %.200s", exapp_id)
                 return reply.set_txn_var("not_found", 1)
         except ValidationError as e:
             LOGGER.error("Invalid ExApp metadata from Nextcloud: %s", describe_validation_error(e))
@@ -883,10 +879,7 @@ async def _exapps_msg(
             LOGGER.exception("Failed to fetch ExApp metadata from Nextcloud", exc_info=e)
             return reply.set_txn_var("not_found", 1)
 
-    route_allowed = False
-    if authorization_app_api:
-        route_allowed = True  # We skip routes checking for AppAPI signed requests
-    else:
+    if not authorization_app_api:  # We skip routes checking for AppAPI signed requests
         target_path, readings = exapp_paths(target_path)
         # Control characters too: Starlette's `$` also matches before a trailing newline (`/enabled%0A`).
         if (
@@ -897,18 +890,28 @@ async def _exapps_msg(
             LOGGER.error(
                 "Refusing a request to an internal endpoint, with a control character or too long: %.200s", target_path
             )
-            await record_ip_failure(client_ip_str)
             return reply.set_txn_var("bad_request", 1)
         route, path_routes = find_route(exapp_record.routes, readings, method, exapp_id)
+        # Not counted toward the IP ban: link checkers, monitors and CORS preflights send such requests. So it is
+        # decided before the user lookup, or random credentials would get checked by Nextcloud without limit.
         if route is None and path_routes:
-            # Not counted toward the IP ban: link checkers, monitors and CORS preflights send such requests. So it is
-            # decided before the user lookup, or random credentials would get checked by Nextcloud without limit.
             # not_found is also set, so that a custom /haproxy.cfg without the 405 rule answers 404.
             allow = allowed_methods(path_routes)
             LOGGER.info("No route of %s allows %s %s; allowed: %s", exapp_id, method, target_path, allow)
             reply = reply.set_txn_var("allow", allow)
             reply = reply.set_txn_var("method_not_allowed", 1)
             return reply.set_txn_var("not_found", 1)
+        if route is None:
+            LOGGER.error("No defined route for handling %.200s", target_path)
+            return reply.set_txn_var("not_found", 1)
+
+        # "basic" anywhere in the value, as Nextcloud reads it
+        password = "basic" in request_headers.get("authorization", "").lower()
+        exapp_route_bruteforce_protection = route.str_bruteforce_protection
+        if (password and await is_ip_banned(f"{client_ip_str} (password)")) or (
+            exapp_route_bruteforce_protection and await is_ip_banned(f"{client_ip_str} (ExApp)")
+        ):
+            return reply.set_txn_var("bad_request", 1)
 
         nc_user = None
         if pass_cookie or "authorization" in request_headers:
@@ -926,22 +929,12 @@ async def _exapps_msg(
                     LOGGER.exception("Failed to fetch user info from Nextcloud", exc_info=e)
                     return reply.set_txn_var("unauthorized", 1)
 
-        if route is not None:
-            if route.access_level == AccessLevel.PUBLIC or (nc_user and route.access_level <= nc_user.access_level):
-                exapp_route_bruteforce_protection = route.str_bruteforce_protection
-                route_allowed = True
-            else:
-                LOGGER.error("Access denied for '%s' to %s", nc_user.user_id if nc_user else "", target_path)
-                await record_ip_failure(client_ip_str)
-                return reply.set_txn_var("forbidden", 1)
-
-    if not route_allowed:
-        LOGGER.error("No defined route for handling %s", target_path)
-        await record_ip_failure(client_ip_str)
-        return reply.set_txn_var("not_found", 1)
-
-    if not authorization_app_api:
         user_id = nc_user.user_id if nc_user else ""
+        if route.access_level != AccessLevel.PUBLIC and not (nc_user and route.access_level <= nc_user.access_level):
+            LOGGER.error("Access denied for '%s' to %.200s", user_id, target_path)
+            if password and not user_id:
+                await record_ip_failure(f"{client_ip_str} (password)")
+            return reply.set_txn_var("forbidden", 1)
         authorization_app_api = b64encode(f"{user_id}:{exapp_record.exapp_token}".encode(errors="ignore"))
 
     if exapp_route_bruteforce_protection:
@@ -987,7 +980,7 @@ async def _exapps_response_status_msg(status: int, client_ip: str, statuses_to_t
     if status not in statuses:
         return reply.set_txn_var("bp_triggered", 0)
     LOGGER.warning("Bruteforce protection(status=%s) triggered IP=%s.", status, client_ip)
-    await record_ip_failure(client_ip)
+    await record_ip_failure(f"{client_ip} (ExApp)")
     return reply.set_txn_var("bp_triggered", 1)
 
 
@@ -1005,7 +998,8 @@ async def handle_app_api_request(
     """Handle the special case where the ExApp ID is 'app_api'."""
     LOGGER.debug("Request from AppAPI received: %s", target_path)
     if not is_shared_key(request_headers.get("harp-shared-key")):
-        await record_ip_failure(str_client_ip)
+        if request_headers.get("harp-shared-key"):
+            await record_ip_failure(f"{str_client_ip} (shared key)")
         return reply.set_txn_var("unauthorized", 1)
     docker_engine_port = request_headers.get("docker-engine-port")
     if docker_engine_port and not target_path.startswith("/docker/"):
