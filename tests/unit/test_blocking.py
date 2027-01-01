@@ -120,6 +120,7 @@ def test_listed_statuses_stop_only_the_routes_that_list_some(send):
         ("10.0.0.5", {"x-forwarded-for": "198.51.100.7"}, "198.51.100.7"),
         ("10.0.0.5", {"x-forwarded-for": "203.0.113.1, 198.51.100.7"}, "198.51.100.7"),  # the client sent the first one
         ("10.0.0.5", {"x-forwarded-for": "203.0.113.1, 198.51.100.7, 10.0.0.9"}, "198.51.100.7"),  # two proxies
+        ("10.0.0.5", {"x-forwarded-for": "198.51.100.7, ::ffff:10.0.0.9"}, "198.51.100.7"),  # a proxy on an IPv6 socket
         ("10.0.0.5", {"x-forwarded-for": "10.0.0.20, 10.0.0.9"}, "10.0.0.20"),  # Nextcloud next to the proxies
         ("10.0.0.5", {"x-forwarded-for": "junk, 2001:db8::1,"}, "2001:db8::1"),
         ("10.0.0.5", {"x-forwarded-for": "203.0.113.1, junk", "x-real-ip": "198.51.100.7"}, "198.51.100.7"),
