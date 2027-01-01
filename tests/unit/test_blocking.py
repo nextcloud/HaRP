@@ -121,6 +121,7 @@ def test_listed_statuses_stop_only_the_routes_that_list_some(send):
         ("10.0.0.5", {"x-forwarded-for": "203.0.113.1, 198.51.100.7"}, "198.51.100.7"),  # the client sent the first one
         ("10.0.0.5", {"x-forwarded-for": "203.0.113.1, 198.51.100.7, 10.0.0.9"}, "198.51.100.7"),  # two proxies
         ("10.0.0.5", {"x-forwarded-for": "198.51.100.7, ::ffff:10.0.0.9"}, "198.51.100.7"),  # a proxy on an IPv6 socket
+        ("10.0.0.5", {"x-forwarded-for": "198.51.100.7, ::ffff:172.16.0.9"}, "198.51.100.7"),  # listed in this form
         ("10.0.0.5", {"x-forwarded-for": "10.0.0.20, 10.0.0.9"}, "10.0.0.20"),  # Nextcloud next to the proxies
         ("10.0.0.5", {"x-forwarded-for": "junk, 2001:db8::1,"}, "2001:db8::1"),
         ("10.0.0.5", {"x-forwarded-for": "203.0.113.1, junk", "x-real-ip": "198.51.100.7"}, "198.51.100.7"),
@@ -129,5 +130,6 @@ def test_listed_statuses_stop_only_the_routes_that_list_some(send):
     ],
 )
 def test_the_address_of_a_client_behind_trusted_proxies(monkeypatch, direct, headers, address):
-    monkeypatch.setattr(agent, "TRUSTED_PROXIES", [ipaddress.ip_network("10.0.0.0/8")])
+    trusted = [ipaddress.ip_network("10.0.0.0/8"), ipaddress.ip_network("::ffff:172.16.0.0/108")]
+    monkeypatch.setattr(agent, "TRUSTED_PROXIES", trusted)
     assert str(agent.get_true_client_ip(ipaddress.ip_address(direct), headers)) == address

@@ -588,8 +588,8 @@ def get_true_client_ip(
         except ValueError:
             LOGGER.warning("Could not parse IP from X-Forwarded-For header: %s", item.strip())
             break
-        true_ip = getattr(true_ip, "ipv4_mapped", None) or true_ip  # "::ffff:10.0.0.9" is the proxy 10.0.0.9
-        if not any(true_ip in network for network in TRUSTED_PROXIES):
+        plain_ip = getattr(true_ip, "ipv4_mapped", None) or true_ip  # "::ffff:10.0.0.9" is the proxy 10.0.0.9
+        if not any(true_ip in network or plain_ip in network for network in TRUSTED_PROXIES):
             break
     if true_ip:
         return true_ip
