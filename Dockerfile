@@ -93,7 +93,7 @@ RUN set -ex; \
     apk add --no-cache --virtual .build-deps git py3-pip; \
     PIP_NO_CACHE_DIR=1 pip install --break-system-packages \
         -r /tmp/requirements.txt \
-        git+https://github.com/cloud-py-api/haproxy-python-spoa.git@f00f3f7b1b0f56e10052af6c0d07e81c5195d84d; \
+        git+https://github.com/cloud-py-api/haproxy-python-spoa.git@ebbc693cf5efd627f54a55981c1e66c23c187732; \
     python3 -c 'import aiohttp._http_parser, aiohttp._http_writer, frozenlist._frozenlist, multidict._multidict, propcache._helpers_c, yarl._quoting_c'; \
     rm /tmp/requirements.txt; \
     apk del --no-cache .build-deps

@@ -154,6 +154,15 @@ def test_dot_segments_are_refused_in_every_form(monkeypatch, path):
     assert strikes() == 1
 
 
+@pytest.mark.parametrize("path", ["/\xc3\xa9/admin", "/\xc3%A9/admin", "/\xe9/admin"])
+def test_raw_non_ascii_bytes_are_refused(monkeypatch, path):
+    """HAProxy passes them on over HTTP/2, and an ExApp may read them as the "é" that a route means."""
+    record = exapp({"url": "^/é/admin", "verb": "GET", "access_level": 2}, {"url": ".*", "access_level": 0})
+    found = decide(monkeypatch, record, "GET", path, None)
+    assert found["bad_request"] == 1
+    assert strikes() == 1
+
+
 @pytest.mark.parametrize(
     ("method", "path"),
     [

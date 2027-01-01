@@ -4,6 +4,7 @@
 
 import asyncio
 import gc
+import io
 import ipaddress
 import logging
 import re
@@ -12,6 +13,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 from haproxyspoa.payloads.ack import AckPayload
+from haproxyspoa.spoa_data_types import parse_string, write_binary
 
 import haproxy_agent as agent
 
@@ -406,6 +408,16 @@ def test_user_info_requests_leave_out_the_client_headers_that_break_them(user_in
         "user-agent": "curl/8.22.0",
         "x-forwarded-for": "198.51.100.7",
         "harp-shared-key": KEY,
+    }
+
+
+def test_headers_with_non_ascii_bytes_keep_their_lines_and_values():
+    """Of the UTF-8 bytes of "Å" and "à", 0x85 is a line break and 0xA0 a space in Latin-1; 0xE4 is no UTF-8 at all."""
+    raw = b"cookie: sso=\xe4; city=\xc3\x85rhus; oc_sessionPassphrase=x\r\nremote-name: Nicol\xc3\xa0\r\n\r\n"
+    headers = agent.parse_headers(parse_string(io.BytesIO(write_binary(raw))))
+    assert {name: value.encode("latin-1") for name, value in headers.items()} == {
+        "cookie": b"sso=\xe4; city=\xc3\x85rhus; oc_sessionPassphrase=x",
+        "remote-name": b"Nicol\xc3\xa0",
     }
 
 
