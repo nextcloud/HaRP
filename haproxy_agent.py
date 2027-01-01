@@ -810,8 +810,9 @@ async def _exapps_msg(
         LOGGER.warning("IP %s is banned due to excessive failed attempts.", client_ip_str)
         return reply.set_txn_var("bad_request", 1)
 
-    if DOT_SEGMENT_PATTERN.search(path):
-        LOGGER.warning("Rejecting path with a dot segment: %s (client_ip=%s)", path, client_ip_str)
+    # Raw non-ASCII bytes, which HAProxy refuses only over HTTP/1, would not match the routes as the ExApp may read them
+    if not path.isascii() or DOT_SEGMENT_PATTERN.search(path):
+        LOGGER.warning("Rejecting path with a dot segment or a non-ASCII byte: %s (client_ip=%s)", path, client_ip_str)
         await record_failure_unless_trusted(client_ip_str, request_headers)
         return reply.set_txn_var("bad_request", 1)
 
@@ -1034,15 +1035,16 @@ def parse_headers(headers_str: str) -> dict[str, str]:
     The header names are normalized to lowercase.
     """
     headers = {}
-    for line in headers_str.splitlines():
-        line = line.strip()
+    # Not splitlines() and strip(): bytes of a value, such as 0x85 and 0xA0, are line breaks and spaces to them
+    for line in headers_str.split("\n"):
+        line = line.strip(" \t\r")
         if not line:
             continue
         if ":" not in line:
             LOGGER.info("Malformed line in header: %s", line)
             continue
         key, value = line.split(":", 1)
-        headers[key.strip().lower()] = value.strip()
+        headers[key.strip().lower()] = value.strip(" \t")
     return headers
 
 
