@@ -70,9 +70,10 @@ def send(monkeypatch):
         ("/exapps/app_api/info", {}, "401"),
     ],
 )
-def test_a_refused_request_that_guesses_nothing_is_never_counted(send, path, headers, answer):
+def test_a_refused_request_that_guesses_nothing_is_logged_but_never_counted(send, caplog, path, headers, answer):
     assert send(path, headers, times=30) == answer
     assert all(failures == [] for failures in agent.BLACKLIST_CACHE.values())
+    assert caplog.text.count(f"(client_ip={IP})") == 30
 
 
 def test_wrong_passwords_stop_only_further_passwords(send):
@@ -124,7 +125,8 @@ def test_listed_statuses_stop_only_the_routes_that_list_some(send):
         ("10.0.0.5", {"x-forwarded-for": "198.51.100.7, ::ffff:172.16.0.9"}, "198.51.100.7"),  # listed in this form
         ("10.0.0.5", {"x-forwarded-for": "10.0.0.20, 10.0.0.9"}, "10.0.0.20"),  # Nextcloud next to the proxies
         ("10.0.0.5", {"x-forwarded-for": "junk, 2001:db8::1,"}, "2001:db8::1"),
-        ("10.0.0.5", {"x-forwarded-for": "203.0.113.1, junk", "x-real-ip": "198.51.100.7"}, "198.51.100.7"),
+        ("10.0.0.5", {"x-forwarded-for": "198.51.100.7:51234, 10.0.0.9:443"}, "198.51.100.7"),
+        ("10.0.0.5", {"x-forwarded-for": "203.0.113.1, unknown", "x-real-ip": "198.51.100.7"}, "10.0.0.5"),
         ("10.0.0.5", {"x-real-ip": "198.51.100.7"}, "198.51.100.7"),
         ("10.0.0.5", {"x-forwarded-for": "junk", "x-real-ip": "junk"}, "10.0.0.5"),
     ],

@@ -584,10 +584,10 @@ def get_true_client_ip(
         if not item.strip():
             continue
         try:
-            true_ip = ipaddress.ip_address(item.strip())
+            true_ip = ipaddress.ip_address(frp_client_host(item.strip()))  # without the port that some proxies add
         except ValueError:
             LOGGER.warning("Could not parse IP from X-Forwarded-For header: %s", item.strip())
-            break
+            return true_ip or direct_ip  # not X-Real-IP, which the client may have sent itself
         plain_ip = getattr(true_ip, "ipv4_mapped", None) or true_ip  # "::ffff:10.0.0.9" is the proxy 10.0.0.9
         if not any(true_ip in network or plain_ip in network for network in TRUSTED_PROXIES):
             break
@@ -817,7 +817,7 @@ async def _exapps_msg(
 
     match = APPID_PATTERN.search(path)
     if not match:
-        LOGGER.error("Invalid request path, cannot find AppID: %.200s", path)
+        LOGGER.error("Invalid request path, cannot find AppID: %.200s (client_ip=%s)", path, client_ip_str)
         return reply.set_txn_var("not_found", 1)
     exapp_id = match.group(1)
     exapp_id_lower = exapp_id.lower()
@@ -871,7 +871,7 @@ async def _exapps_msg(
         try:
             exapp_record = await _get_or_fetch_exapp(exapp_id_lower)
             if not exapp_record:
-                LOGGER.error("No such ExApp enabled: %.200s", exapp_id)
+                LOGGER.error("No such ExApp enabled: %.200s (client_ip=%s)", exapp_id, client_ip_str)
                 return reply.set_txn_var("not_found", 1)
         except ValidationError as e:
             LOGGER.error("Invalid ExApp metadata from Nextcloud: %s", describe_validation_error(e))
@@ -889,7 +889,9 @@ async def _exapps_msg(
             or any(reading.strip("/").lower() in LIFECYCLE_ENDPOINTS for reading in readings)
         ):
             LOGGER.error(
-                "Refusing a request to an internal endpoint, with a control character or too long: %.200s", target_path
+                "Refusing an internal endpoint, a control character or a too long path: %.200s (client_ip=%s)",
+                target_path,
+                client_ip_str,
             )
             return reply.set_txn_var("bad_request", 1)
         route, path_routes = find_route(exapp_record.routes, readings, method, exapp_id)
@@ -903,7 +905,7 @@ async def _exapps_msg(
             reply = reply.set_txn_var("method_not_allowed", 1)
             return reply.set_txn_var("not_found", 1)
         if route is None:
-            LOGGER.error("No defined route for handling %.200s", target_path)
+            LOGGER.error("No defined route for handling %.200s (client_ip=%s)", target_path, client_ip_str)
             return reply.set_txn_var("not_found", 1)
 
         # "basic" anywhere in the value, as Nextcloud reads it
@@ -932,7 +934,7 @@ async def _exapps_msg(
 
         user_id = nc_user.user_id if nc_user else ""
         if route.access_level != AccessLevel.PUBLIC and not (nc_user and route.access_level <= nc_user.access_level):
-            LOGGER.error("Access denied for '%s' to %.200s", user_id, target_path)
+            LOGGER.error("Access denied for '%s' to %.200s (client_ip=%s)", user_id, target_path, client_ip_str)
             if password and not user_id:
                 await record_ip_failure(f"{client_ip_str} (password)")
             return reply.set_txn_var("forbidden", 1)
@@ -1001,6 +1003,8 @@ async def handle_app_api_request(
     if not is_shared_key(request_headers.get("harp-shared-key")):
         if request_headers.get("harp-shared-key"):
             await record_ip_failure(f"{str_client_ip} (shared key)")
+        else:
+            LOGGER.warning("Request without the shared key to %.200s (client_ip=%s)", target_path, str_client_ip)
         return reply.set_txn_var("unauthorized", 1)
     docker_engine_port = request_headers.get("docker-engine-port")
     if docker_engine_port and not target_path.startswith("/docker/"):
