@@ -177,7 +177,7 @@ Register HaRP as a deploy daemon in the AppAPI admin settings with the `HaRP Pro
 
 - **`HP_SESSION_LIFETIME`**: seconds (`0` to `10`, fractions allowed) for which HaRP keeps a Nextcloud session; `0` disables the cache. Default `3`.
 
-- **`HP_BLACKLIST_COUNT`** / **`HP_BLACKLIST_WINDOW`**: after this many failures within this many seconds, HaRP drops further requests of the same kind from that address: requests with the shared key after wrong keys, requests with a password after wrong passwords, FRP logins after wrong tokens, and requests to routes with `bruteforce_protection` after responses with a status such a route lists. Other requests from the address still work. Default `10` and `300`.
+- **`HP_BLACKLIST_COUNT`** / **`HP_BLACKLIST_WINDOW`**: after this many failures within this many seconds, HaRP drops further requests of the same kind from that address: requests with the shared key after wrong keys, requests with a password after wrong passwords on routes that need a login, FRP logins after wrong tokens, and requests to routes with `bruteforce_protection` after responses with a status such a route lists. Other requests from the address still work. Default `10` and `300`.
 
 - **Timeouts:**
   - `HP_TIMEOUT_CONNECT`: for establishing a connection. Default `30s`.
@@ -456,7 +456,7 @@ GET /exapps/hello HTTP/1.1
 Host: cloud.example.com
 Connection: close
 X-Real-IP: 20.207.73.82
-X-Forwarded-For: 20.207.73.82 192.168.21.1
+X-Forwarded-For: 20.207.73.82, 192.168.21.1
 X-Forwarded-Host: cloud.example.com
 X-Forwarded-Proto: https
 X-Forwarded-Port: 443
