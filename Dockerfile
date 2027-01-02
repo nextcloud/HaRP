@@ -23,7 +23,7 @@
 #  - HP_SHARED_KEY or HP_SHARED_KEY_FILE must be provided at runtime.
 # -------------------------------------------------------------------------
 
-FROM docker.io/library/haproxy:3.4.7-alpine3.24
+FROM docker.io/library/haproxy:3.4.9-alpine3.24
 
 USER root
 
