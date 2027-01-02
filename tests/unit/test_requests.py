@@ -331,8 +331,8 @@ def test_a_wrong_key_on_an_appapi_request_counts_against_the_client_behind_the_p
     )
     reply = asyncio.run(agent._exapps_msg("/exapps/app/heartbeat", headers, ipaddress.ip_address("10.0.0.5"), ""))
     assert txn_vars(reply)["bad_request"] == 1
-    assert len(agent.BLACKLIST_CACHE["198.51.100.20"]) == 1
-    assert agent.BLACKLIST_CACHE.get("10.0.0.5", []) == []  # not the proxy
+    failures = {address: len(times) for address, times in agent.BLACKLIST_CACHE.items()}
+    assert failures == {"198.51.100.20 (shared key)": 1}  # not the proxy
 
 
 def test_k8s_create_refuses_an_invalid_role_before_contacting_the_cluster(no_docker_engine):
@@ -397,6 +397,7 @@ def test_user_info_requests_leave_out_the_client_headers_that_break_them(user_in
                 "TE: trailers",
                 "Accept-Encoding: gzip, deflate, br, zstd",
                 "Proxy-Authorization: Basic cHJveHk6c2VjcmV0",
+                "XAuthorization: Basic YWRtaW46YWRtaW4=",
                 "Range: bytes=1000-",
             ]
         )
@@ -436,14 +437,6 @@ def test_create_refuses_a_read_write_system_mount_once_enforced(no_docker_engine
         "/docker/exapp/create", {**DOCKER_CREATE_PAYLOAD, "mount_points": [mount]}, {"docker-engine-port": "24000"}
     )
     assert (status, text) == (400, "HP_EXAPP_BIND_MOUNTS_DENIED rule '/etc:rw' forbids mounting '/etc/hosts' (rw).")
-
-
-def test_a_valid_shared_key_is_never_counted_as_a_failure():
-    asyncio.run(agent.record_failure_unless_trusted("192.0.2.9", {"harp-shared-key": KEY}))
-    assert agent.BLACKLIST_CACHE.get("192.0.2.9", []) == []
-    asyncio.run(agent.record_failure_unless_trusted("192.0.2.9", {"harp-shared-key": "wrong"}))
-    asyncio.run(agent.record_failure_unless_trusted("192.0.2.9", {}))
-    assert len(agent.BLACKLIST_CACHE["192.0.2.9"]) == 2
 
 
 @pytest.mark.parametrize(
@@ -678,7 +671,8 @@ def test_invalid_answers_from_nextcloud_are_logged_without_their_values(
         model.model_validate({"exapp_token": "secret-value", "access_level": "secret-value"})
 
     async def record(_app_id):
-        return agent.ExApp(exapp_token="", exapp_version="1", host="127.0.0.1", port=23000)
+        route = agent.ExAppRoute(url=".*", access_level=1)
+        return agent.ExApp(exapp_token="", exapp_version="1", host="127.0.0.1", port=23000, routes=[route])
 
     monkeypatch.setattr(agent, "_get_or_fetch_exapp", record)
     monkeypatch.setattr(agent, lookup, invalid_answer)

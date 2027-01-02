@@ -558,9 +558,6 @@ jobs:
             -H "Transfer-Encoding: chunked" --data-binary @- http://127.0.0.1:8780/exapps/app-skeleton-python/user)
           test "$code" = 200
 
-          # clients get blacklisted for 5 bad requests for 5 minutes
-          sleep 301
-
           test_req imaginary "--" 404
           test_req imaginary "-u usr:password" 404
           test_req imaginary "-u admin:admin" 404

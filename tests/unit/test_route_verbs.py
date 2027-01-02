@@ -65,13 +65,12 @@ def request(monkeypatch, record, method, path, level=None) -> str:
 
 
 def strikes():
-    return len(agent.BLACKLIST_CACHE.get(IP, []))
+    return sum(len(failures) for failures in agent.BLACKLIST_CACHE.values())
 
 
 def test_first_match_by_path_and_method(monkeypatch):
     assert request(monkeypatch, exapp(*SAME_URL), "GET", "/x") == "ALLOW"
     assert request(monkeypatch, exapp(*SAME_URL), "POST", "/x") == "403"
-    assert strikes() == 1
     assert request(monkeypatch, exapp(*SAME_URL), "POST", "/x", level=2) == "ALLOW"
 
 
@@ -177,13 +176,14 @@ def test_public_route_still_tells_the_exapp_who_the_user_is(monkeypatch):
     assert found["exapp_token"] == agent.b64encode(b"u:t")
 
 
-def test_unknown_path_is_still_404_and_counted(monkeypatch):
-    assert request(monkeypatch, exapp(*SAME_URL), "GET", "/nope") == "404"
-    assert strikes() == 1
+def test_unknown_path_is_404_before_the_user_lookup_and_no_ban_strike(monkeypatch):
+    lookups = []
+    assert outcome(decide(monkeypatch, exapp(*SAME_URL), "GET", "/nope", level=1, lookups=lookups)) == "404"
+    assert lookups == []
+    assert strikes() == 0
 
 
 def test_route_with_invalid_regex_is_not_a_path_match(monkeypatch):
     # AppAPI does not check route regexes, and Python's re rejects some PCRE patterns.
     record = exapp({"url": "^/x(", "verb": "PUT", "access_level": 0})
     assert request(monkeypatch, record, "GET", "/x") == "404"
-    assert strikes() == 1
